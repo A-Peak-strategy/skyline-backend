@@ -1,0 +1,50 @@
+require('dotenv').config();
+const assert = require('node:assert/strict');
+const base = process.env.PHASE4_API_URL || 'http://localhost:4001';
+const stamp = Date.now();
+async function request(path, options = {}) {
+  const response = await fetch(base + path, options);
+  return { status: response.status, body: await response.json().catch(() => null), headers: response.headers };
+}
+async function main() {
+  const login = await request('/api/warehouse/auth/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email: process.env.WAREHOUSE_SUPER_ADMIN_EMAIL, password: process.env.WAREHOUSE_SUPER_ADMIN_PASSWORD }) });
+  assert.equal(login.status, 200, JSON.stringify(login.body));
+  const auth = { Authorization: `Bearer ${login.body.accessToken}` };
+  assert.equal((await request('/api/warehouse/inventory/summary')).status, 401);
+  const summary = await request('/api/warehouse/inventory/summary', { headers: auth });
+  assert.equal(summary.status, 200, JSON.stringify(summary.body));
+  assert.equal(typeof summary.body.trackedProducts, 'number');
+  assert.equal(typeof summary.body.inventoryValue, 'string');
+  const catalog = await request('/api/warehouse/products?pageSize=1', { headers: auth });
+  assert.equal(catalog.status, 200);
+  assert.equal(catalog.body.items.length, 1);
+  const [categories, brands, models] = await Promise.all(['/api/categories', '/api/brands', '/api/vehicle-models'].map((path) => request(path)));
+  const category = categories.body.categories[0];
+  const model = models.body.vehicleModels[0];
+  const brand = brands.body.brands.find((item) => item.id === model.brandId);
+  assert.ok(category && model && brand);
+  const form = new FormData();
+  for (const [key, value] of Object.entries({ name: `Phase 4 fixture ${stamp}`, description: 'Controlled product form test', price: '1500', categoryId: category.id, brandId: brand.id, modelId: model.id, sku: `P4-${stamp}`, yearFrom: '2020', yearTo: '2024', side: 'UNIVERSAL', availabilityStatus: 'AVAILABLE' })) form.append(key, String(value));
+  const created = await request('/api/warehouse/products', { method: 'POST', headers: auth, body: form });
+  assert.equal(created.status, 201, JSON.stringify(created.body));
+  const id = Number(created.body.id);
+  const detail = await request(`/api/warehouse/products/${id}`, { headers: auth });
+  assert.equal(detail.status, 200);
+  assert.equal(detail.body.publicationEnabled, false);
+  assert.equal(detail.body.sku, `P4-${stamp}`);
+  assert.equal((await request(`/api/products/${id}`)).status, 404);
+  const update = new FormData();
+  for (const [key, value] of Object.entries({ name: `Phase 4 revised ${stamp}`, description: 'Controlled product update test', price: '1600', categoryId: category.id, brandId: brand.id, modelId: model.id, sku: `P4-${stamp}`, yearFrom: '2020', yearTo: '2024', side: 'UNIVERSAL', availabilityStatus: 'SOLD_OUT' })) update.append(key, String(value));
+  update.append('retainedImageIds', String(detail.body.images[0].id));
+  const edited = await request(`/api/warehouse/products/${id}`, { method: 'PUT', headers: auth, body: update });
+  assert.equal(edited.status, 200, JSON.stringify(edited.body));
+  assert.equal((await request(`/api/warehouse/products/${id}`, { headers: auth })).body.publicationEnabled, false);
+  assert.equal((await request(`/api/warehouse/products/${id}`, { headers: auth })).body.images[0].url, detail.body.images[0].url);
+  const adminLogin = await request('/api/users/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email: process.env.ADMIN_EMAIL, password: process.env.ADMIN_PASSWORD }) });
+  assert.equal(adminLogin.status, 200);
+  const adminAuth = { Authorization: `Bearer ${adminLogin.body.token}` };
+  assert.equal((await request(`/api/admin/products/${id}`, { headers: adminAuth })).status, 200);
+  assert.equal((await request('/api/admin/products')).status, 401);
+  console.log('Phase 4 API test passed: warehouse summary, catalogue, unpublished create/edit, public exclusion, legacy admin visibility');
+}
+main().catch((error) => { console.error(error); process.exitCode = 1; });

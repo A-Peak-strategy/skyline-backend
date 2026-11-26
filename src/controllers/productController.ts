@@ -191,6 +191,13 @@ function parseProductData(req: Request): CreateProductData {
     retainedImageIds: toArray(body.retainedImageIds)
       .map(Number)
       .filter((id) => Number.isInteger(id) && id > 0),
+    sku: optionalString(body.sku)?.toUpperCase(),
+    barcode: optionalString(body.barcode),
+    supplierPartNumber: optionalString(body.supplierPartNumber),
+    oemPartNumber: optionalString(body.oemPartNumber),
+    unitOfMeasure: optionalString(body.unitOfMeasure),
+    reorderPoint: optionalNumber(body.reorderPoint),
+    publicationEnabled: body.publicationEnabled === false ? false : undefined,
     fitments: yearFrom
       ? [{ side, yearFrom, yearTo: yearTo ?? yearFrom }]
       : [],

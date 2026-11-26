@@ -1,0 +1,3 @@
+ALTER TABLE `StockMovement`
+    ADD COLUMN `unitCost` DECIMAL(18, 4) NOT NULL DEFAULT 0,
+    ADD COLUMN `reason` VARCHAR(191) NULL;

@@ -1,0 +1,86 @@
+require('dotenv').config();
+const assert = require('node:assert/strict');
+const { PrismaClient } = require('@prisma/client');
+const { activateTracking, adjustStock, receiveStock, reconcile, offlineAvailable, onlineAvailable } = require('../dist/services/inventoryService');
+const prisma = new PrismaClient();
+const stamp = Date.now();
+const base = process.env.SMOKE_API_URL || 'http://localhost:4000';
+const key = (name) => `phase3_${stamp}_${name}`;
+async function api(path, method = 'GET', body, token) {
+  const response = await fetch(base + path, { method, headers: { ...(body ? { 'Content-Type': 'application/json' } : {}), ...(token ? { Authorization: `Bearer ${token}` } : {}) }, body: body ? JSON.stringify(body) : undefined });
+  return { status: response.status, body: await response.json().catch(() => null) };
+}
+async function makeProduct(suffix) {
+  const brand = await prisma.brand.findFirstOrThrow();
+  const model = await prisma.vehicleModel.findFirstOrThrow({ where: { brandId: brand.id } });
+  const category = await prisma.category.findFirstOrThrow();
+  const product = await prisma.product.create({ data: { name: `Phase 3 ${suffix}`, slug: `phase3-${stamp}-${suffix}`, description: 'Controlled inventory fixture', price: '1500.00', type: category.type, availabilityStatus: 'AVAILABLE', publicationEnabled: false, brandId: brand.id, modelId: model.id, categoryId: category.id } });
+  return { product, brand, model, category };
+}
+async function main() {
+  const admin = await prisma.user.findFirstOrThrow({ where: { role: 'SUPER_ADMIN', isActive: true } });
+  const login = await api('/api/warehouse/auth/login', 'POST', { email: process.env.WAREHOUSE_SUPER_ADMIN_EMAIL, password: process.env.WAREHOUSE_SUPER_ADMIN_PASSWORD });
+  assert.equal(login.status, 200);
+  const token = login.body.accessToken;
+  const { product, brand, model, category } = await makeProduct('main');
+  assert.equal((await api('/api/warehouse/inventory/opening-stock', 'POST', { productId: product.id, sku: `P3-${stamp}`, quantity: -1, unitCost: '1000', idempotencyKey: key('invalid') }, token)).status, 400);
+  const opened = await api('/api/warehouse/inventory/opening-stock', 'POST', { productId: product.id, sku: `P3-${stamp}`, quantity: 0, unitCost: '1000', idempotencyKey: key('open') }, token);
+  assert.equal(opened.status, 201); assert.equal(opened.body.onHand, 0);
+  const replay = await api('/api/warehouse/inventory/opening-stock', 'POST', { productId: product.id, sku: `P3-${stamp}`, quantity: 0, unitCost: '1000', idempotencyKey: key('open') }, token);
+  assert.equal(replay.status, 201); assert.equal(replay.body.replayed, true);
+  assert.equal((await api('/api/warehouse/inventory/opening-stock', 'POST', { productId: product.id, sku: `P3-${stamp}`, quantity: 1, unitCost: '1000', idempotencyKey: key('open') }, token)).status, 409);
+  assert.equal(await prisma.stockMovement.count({ where: { productId: product.id } }), 1);
+  assert.equal((await receiveStock({ productId: product.id, quantity: 10, unitCost: '1000', sourceId: key('receipt1'), idempotencyKey: key('receipt1'), actorId: admin.id })).onHand, 10);
+  assert.equal((await receiveStock({ productId: product.id, quantity: 10, unitCost: '1200', sourceId: key('receipt2'), idempotencyKey: key('receipt2'), actorId: admin.id })).movingAverageCost, '1100');
+  assert.equal((await receiveStock({ productId: product.id, quantity: 10, unitCost: '1200', sourceId: key('receipt2'), idempotencyKey: key('receipt2'), actorId: admin.id })).replayed, true);
+  const twenty = await prisma.inventoryBalance.findFirstOrThrow({ where: { productId: product.id } });
+  assert.equal(twenty.onHand, 20); assert.equal(onlineAvailable(twenty), 0); assert.equal(offlineAvailable(twenty), 20);
+  const issue = await api('/api/warehouse/inventory/adjustments', 'POST', { productId: product.id, quantityDelta: -2, reason: 'Phase 3 physical count correction', idempotencyKey: key('adjust') }, token);
+  assert.equal(issue.status, 201); assert.equal(issue.body.onHand, 18);
+  const adjustedMovement = await prisma.stockMovement.findUniqueOrThrow({ where: { idempotencyKey: key('adjust') } });
+  assert.equal(adjustedMovement.unitCost.toString(), '1100'); assert.equal(adjustedMovement.valueDelta.toString(), '-2200');
+  assert.equal((await api('/api/warehouse/inventory/adjustments', 'POST', { productId: product.id, quantityDelta: -2, reason: 'Phase 3 physical count correction', idempotencyKey: key('adjust') }, token)).body.replayed, true);
+  assert.equal((await api('/api/warehouse/inventory/adjustments', 'POST', { productId: product.id, quantityDelta: -999, reason: 'Invalid physical correction', idempotencyKey: key('oversell') }, token)).status, 409);
+  assert.equal((await api('/api/warehouse/inventory/adjustments', 'POST', { productId: product.id, quantityDelta: 1, reason: 'Missing cost correction', idempotencyKey: key('nocost') }, token)).status, 400);
+  const positive = await api('/api/warehouse/inventory/adjustments', 'POST', { productId: product.id, quantityDelta: 1, unitCost: '1000', reason: 'Found unit during physical count', idempotencyKey: key('positive') }, token);
+  assert.equal(positive.status, 201); assert.equal(positive.body.onHand, 19);
+  assert.equal(positive.body.movingAverageCost, '1094.7368');
+  assert.equal(await prisma.stockMovement.count({ where: { productId: product.id } }), 5);
+  const result = await reconcile(); assert.equal(result.issues.length, 0, JSON.stringify(result.issues));
+  const data = await api(`/api/warehouse/inventory/products/${product.id}`, 'GET', null, token);
+  assert.equal(data.status, 200); assert.equal(data.body.balances[0].movingAverageCost, '1094.7368');
+  const list = await api(`/api/warehouse/inventory/balances?sku=P3-${stamp}`, 'GET', null, token);
+  assert.equal(list.status, 200); assert.equal(list.body.total, 1);
+  const movements = await api(`/api/warehouse/inventory/movements?productId=${product.id}`, 'GET', null, token);
+  assert.equal(movements.status, 200); assert.equal(movements.body.total, 5);
+  const adminLogin = await api('/api/warehouse/auth/login', 'POST', { email: process.env.ADMIN_EMAIL, password: process.env.ADMIN_PASSWORD });
+  assert.equal(adminLogin.status, 200);
+  const adminRead = await api(`/api/warehouse/inventory/products/${product.id}`, 'GET', null, adminLogin.body.accessToken);
+  assert.equal(adminRead.status, 200);
+  assert.equal(adminRead.body.balances[0].movingAverageCost, undefined);
+  assert.equal((await api('/api/warehouse/inventory/adjustments', 'POST', { productId: product.id, quantityDelta: 1, unitCost: '1000', reason: 'Admin cannot adjust', idempotencyKey: key('admin') }, adminLogin.body.accessToken)).status, 403);
+  const clerk = await api('/api/warehouse/users', 'POST', { firstName: 'Inventory', lastName: 'Clerk', email: `phase3-clerk-${stamp}@example.invalid`, password: 'test-password-123', role: 'WAREHOUSE_CLERK' }, token);
+  assert.equal(clerk.status, 201);
+  const clerkLogin = await api('/api/warehouse/auth/login', 'POST', { email: `phase3-clerk-${stamp}@example.invalid`, password: 'test-password-123' });
+  assert.equal(clerkLogin.status, 200);
+  assert.equal((await api('/api/warehouse/inventory/balances', 'GET', null, clerkLogin.body.accessToken)).status, 200);
+  assert.equal((await api('/api/warehouse/inventory/adjustments', 'POST', { productId: product.id, quantityDelta: 1, unitCost: '1000', reason: 'Clerk cannot adjust', idempotencyKey: key('clerk') }, clerkLogin.body.accessToken)).status, 403);
+  assert.equal((await api('/api/warehouse/inventory/reconciliation', 'GET', null, token)).body.issues.length, 0);
+  assert.equal((await api('/api/warehouse/inventory/adjustments', 'POST', { productId: product.id, quantityDelta: 1, reason: 'Unauthenticated attempt', idempotencyKey: key('unauth') })).status, 401);
+
+  const fresh = await api('/api/warehouse/inventory/products', 'POST', { name: 'Phase 3 New Tracked', description: 'Controlled test', slug: `phase3-${stamp}-new`, sku: `P3-NEW-${stamp}`, price: '1500', brandId: brand.id, modelId: model.id, categoryId: category.id, quantity: 1, unitCost: '500', idempotencyKey: key('new') }, token);
+  assert.equal(fresh.status, 201, JSON.stringify(fresh.body)); assert.equal(fresh.body.publicationEnabled, false);
+  assert.equal((await api('/api/products')).body.some((item) => item.id === String(fresh.body.productId)), false);
+  assert.equal((await api(`/api/products/${fresh.body.productId}`)).status, 404);
+  assert.equal((await api('/api/warehouse/inventory/products', 'POST', { name: 'Duplicate SKU', description: 'Controlled test', slug: `phase3-${stamp}-duplicate`, sku: `P3-NEW-${stamp}`, price: '1500', brandId: brand.id, modelId: model.id, categoryId: category.id, quantity: 1, unitCost: '500', idempotencyKey: key('duplicate') }, token)).status, 409);
+  const competitors = await Promise.allSettled([1, 2].map((n) => adjustStock({ productId: fresh.body.productId, quantityDelta: -1, reason: 'Simultaneous last-unit correction', idempotencyKey: key(`race${n}`), actorId: admin.id })));
+  assert.equal(competitors.filter((r) => r.status === 'fulfilled').length, 1);
+  assert.equal(competitors.filter((r) => r.status === 'rejected').length, 1);
+  assert.equal((await prisma.inventoryBalance.findFirstOrThrow({ where: { productId: fresh.body.productId } })).onHand, 0);
+  assert.equal((await reconcile()).issues.length, 0);
+  const oldOrder = await api('/api/orders', 'POST', { customerEmail: `phase3-${stamp}@example.invalid`, productId: product.id });
+  assert.equal(oldOrder.status, 201);
+  assert.equal((await prisma.inventoryBalance.findFirstOrThrow({ where: { productId: product.id } })).onHand, 19);
+  console.log('Phase 3 MySQL integration passed: activation, zero opening, receipt average, adjustment, idempotency, rollback, redaction boundary, hidden product, concurrent final unit, reconciliation, legacy enquiry');
+}
+main().catch((error) => { console.error(error); process.exitCode = 1; }).finally(() => prisma.$disconnect());
