@@ -1,5 +1,5 @@
 -- AlterTable
-ALTER TABLE `customerpayment` ADD COLUMN `balanceAfter` DECIMAL(18, 2) NOT NULL DEFAULT 0,
+ALTER TABLE `CustomerPayment` ADD COLUMN `balanceAfter` DECIMAL(18, 2) NOT NULL DEFAULT 0,
     ADD COLUMN `createdAt` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
     ADD COLUMN `idempotencyKey` VARCHAR(191) NULL,
     ADD COLUMN `notes` TEXT NULL,
@@ -7,10 +7,10 @@ ALTER TABLE `customerpayment` ADD COLUMN `balanceAfter` DECIMAL(18, 2) NOT NULL 
     ADD COLUMN `reference` VARCHAR(191) NULL;
 
 -- AlterTable
-ALTER TABLE `inventoryreservation` ADD COLUMN `consumedAt` DATETIME(3) NULL;
+ALTER TABLE `InventoryReservation` ADD COLUMN `consumedAt` DATETIME(3) NULL;
 
 -- AlterTable
-ALTER TABLE `salesinvoice` ADD COLUMN `createdAt` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+ALTER TABLE `SalesInvoice` ADD COLUMN `createdAt` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
     ADD COLUMN `currency` VARCHAR(3) NOT NULL DEFAULT 'LKR',
     ADD COLUMN `customerSnapshot` JSON NULL,
     ADD COLUMN `fulfillmentKey` VARCHAR(191) NULL,
@@ -20,12 +20,12 @@ ALTER TABLE `salesinvoice` ADD COLUMN `createdAt` DATETIME(3) NOT NULL DEFAULT C
     ADD COLUMN `updatedAt` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3);
 
 -- AlterTable
-ALTER TABLE `salesinvoiceitem` ADD COLUMN `lineTotal` DECIMAL(18, 2) NOT NULL DEFAULT 0,
+ALTER TABLE `SalesInvoiceItem` ADD COLUMN `lineTotal` DECIMAL(18, 2) NOT NULL DEFAULT 0,
     ADD COLUMN `productNameSnapshot` VARCHAR(191) NULL,
     ADD COLUMN `skuSnapshot` VARCHAR(191) NULL;
 
 -- AlterTable
-ALTER TABLE `salesorder` ADD COLUMN `fulfilledAt` DATETIME(3) NULL,
+ALTER TABLE `SalesOrder` ADD COLUMN `fulfilledAt` DATETIME(3) NULL,
     ADD COLUMN `fulfilledById` INTEGER NULL;
 
 -- CreateIndex
