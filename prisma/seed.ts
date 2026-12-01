@@ -1,96 +1,47 @@
-import { PrismaClient } from "@prisma/client";
+import "dotenv/config";
+import { PrismaClient, UserRole } from "@prisma/client";
+import bcrypt from "bcryptjs";
+import { permissions, rolePermissions } from "../src/config/permissions";
 
 const prisma = new PrismaClient();
 
 async function main() {
-  const toyota = await prisma.brand.create({
-    data: { name: "Toyota", slug: "toyota" },
-  });
-
-  const camry = await prisma.vehicleModel.create({
-    data: { name: "Camry", slug: "camry", brandId: toyota.id },
-  });
-
-  const spareCategory = await prisma.category.create({
-    data: {
-      name: "Spare Parts",
-      slug: "spare-parts",
-      type: "SPARE_PART",
-    },
-  });
-
-  const accessoryCategory = await prisma.category.create({
-    data: {
-      name: "Accessories",
-      slug: "accessories",
-      type: "ACCESSORY",
-    },
-  });
-
-  const headlight = await prisma.product.create({
-    data: {
-      slug: "led-headlight-assembly-toyota-camry-2020-left",
-      name: "LED Headlight Assembly",
-      description:
-        "Premium LED headlight assembly with auto-leveling and dynamic beam pattern.",
-      price: 15000,
-      originalPrice: 18000,
-      type: "SPARE_PART",
-      availabilityStatus: "AVAILABLE",
-      offerTag: "20% OFF",
-      condition: "New",
-      image: "car headlight",
-      mainYear: 2020,
-      brandId: toyota.id,
-      modelId: camry.id,
-      categoryId: spareCategory.id,
-      fitments: {
-        create: {
-          yearFrom: 2020,
-          yearTo: 2023,
-          side: "LEFT",
-          compatibilityNotes: "Compatible with Toyota Camry 2020-2023 models.",
-        },
-      },
-    },
-  });
-
-  const audio = await prisma.product.create({
-    data: {
-      slug: "universal-touchscreen-audio-system",
-      name: "Universal Touchscreen Audio System",
-      description:
-        "Modern touchscreen audio system with Bluetooth and Apple CarPlay/Android Auto.",
-      price: 45000,
-      originalPrice: 52000,
-      type: "ACCESSORY",
-      availabilityStatus: "AVAILABLE",
-      offerTag: "Best Seller",
-      condition: "New",
-      image: "car audio",
-      mainYear: 2022,
-      brandId: toyota.id,
-      modelId: camry.id,
-      categoryId: accessoryCategory.id,
-      fitments: {
-        create: {
-          yearFrom: 2005,
-          yearTo: 2025,
-          side: "UNIVERSAL",
-          compatibilityNotes: "Universal fit for most vehicles with 2-DIN slot.",
-        },
-      },
-    },
-  });
-
-  console.log("Seed complete:", { headlight, audio });
+  await prisma.warehouse.upsert({ where: { code: "MAIN" }, update: {}, create: { code: "MAIN", name: "Main Warehouse" } });
+  for (const code of Object.values(UserRole)) {
+    await prisma.roleDefinition.upsert({ where: { code }, update: {}, create: { code, description: code.replace(/_/g, " ") } });
+  }
+  for (const code of permissions) {
+    await prisma.permission.upsert({ where: { code }, update: {}, create: { code, description: code } });
+  }
+  for (const roleCode of Object.values(UserRole)) {
+    for (const permissionCode of rolePermissions[roleCode]) {
+      await prisma.rolePermission.upsert({
+        where: { roleCode_permissionCode: { roleCode, permissionCode } },
+        update: {}, create: { roleCode, permissionCode },
+      });
+    }
+  }
+  await prisma.systemSetting.upsert({ where: { key: "currency" }, update: {}, create: { key: "currency", value: "LKR" } });
+  const email = process.env.ADMIN_EMAIL?.trim().toLowerCase();
+  const password = process.env.ADMIN_PASSWORD;
+  if (email && password) {
+    if (password.length < 12) throw new Error("ADMIN_PASSWORD must be at least 12 characters");
+    await prisma.user.upsert({
+      where: { email }, update: {},
+      create: { email, password: await bcrypt.hash(password, 12), firstName: "Development", lastName: "Administrator", role: UserRole.ADMIN },
+    });
+  }
+  const superEmail = process.env.WAREHOUSE_SUPER_ADMIN_EMAIL?.trim().toLowerCase();
+  const superPassword = process.env.WAREHOUSE_SUPER_ADMIN_PASSWORD;
+  if (superEmail && superPassword) {
+    if (superPassword.length < 12) throw new Error("WAREHOUSE_SUPER_ADMIN_PASSWORD must be at least 12 characters");
+    const existing = await prisma.user.findUnique({ where: { email: superEmail } });
+    if (existing && existing.role !== UserRole.SUPER_ADMIN) throw new Error("Super administrator email belongs to another role");
+    if (!existing) await prisma.user.create({ data: {
+      email: superEmail, password: await bcrypt.hash(superPassword, 12),
+      firstName: "Warehouse", lastName: "Administrator", role: UserRole.SUPER_ADMIN,
+    } });
+  }
 }
 
-main()
-  .catch((e) => {
-    console.error(e);
-    process.exit(1);
-  })
-  .finally(async () => {
-    await prisma.$disconnect();
-  });
+main().catch((error) => { console.error(error); process.exitCode = 1; }).finally(() => prisma.$disconnect());

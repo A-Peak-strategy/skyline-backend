@@ -1,5 +1,6 @@
 import { OrderStatus, Prisma } from "@prisma/client";
 import { prisma } from "../prismaClient";
+import { lockProduct, runInventoryTransaction } from "./inventoryService";
 
 export interface CreateOrderData {
   customerName?: string;
@@ -45,32 +46,21 @@ export async function createOrder(data: CreateOrderData): Promise<FrontendOrder>
     ...orderData
   } = data;
 
-  // Verify product exists
-  const product = await prisma.product.findUnique({
-    where: { id: orderData.productId },
+  return runInventoryTransaction(async (tx) => {
+    const product = await lockProduct(tx, orderData.productId);
+    if (!product.publicationEnabled || product.availabilityStatus !== "AVAILABLE")
+      throw Object.assign(new Error(`Product ${product.name} is not available for enquiry`), { status: 409 });
+    if (product.inventoryTrackingEnabled) {
+      const warehouse = await tx.warehouse.findUnique({ where: { code: "MAIN" } });
+      if (!warehouse) throw Object.assign(new Error("MAIN warehouse is missing"), { status: 409 });
+      await tx.$queryRaw`SELECT id FROM InventoryBalance WHERE warehouseId = ${warehouse.id} AND productId = ${product.id} FOR UPDATE`;
+      const balance = await tx.inventoryBalance.findUnique({ where: { warehouseId_productId: { warehouseId: warehouse.id, productId: product.id } } });
+      if (!balance || balance.onlineAllocated - balance.onlineReserved <= 0)
+        throw Object.assign(new Error(`Product ${product.name} has no website stock available for enquiry`), { status: 409 });
+    }
+    const order = await tx.order.create({ data: { customerName: orderData.customerName, customerEmail: orderData.customerEmail, customerPhone: orderData.customerPhone || "", status, productId: orderData.productId }, include: ORDER_INCLUDE });
+    return mapDbOrderToFrontend(order);
   });
-
-  if (!product) {
-    throw new Error(`Product with ID ${orderData.productId} not found`);
-  }
-
-  // Check if product is available
-  if (product.availabilityStatus !== 'AVAILABLE') {
-    throw new Error(`Product ${product.name} is not available for order`);
-  }
-
-  const order = await prisma.order.create({
-    data: {
-      customerName: orderData.customerName,
-      customerEmail: orderData.customerEmail,
-      customerPhone: orderData.customerPhone||"",
-      status,
-      productId: orderData.productId,
-    },
-    include: ORDER_INCLUDE,
-  });
-
-  return mapDbOrderToFrontend(order);
 }
 
 export async function getOrders(): Promise<FrontendOrder[]> {

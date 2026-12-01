@@ -1,5 +1,6 @@
 import { Request, Response, NextFunction } from "express";
 import jwt from "jsonwebtoken";
+import { prisma } from "../prismaClient";
 
 export interface AuthRequest extends Request {
   user?: {
@@ -23,17 +24,17 @@ export function authenticateToken(req: AuthRequest, res: Response, next: NextFun
     return res.status(401).json({ message: "Access token required" });
   }
 
-  jwt.verify(token, JWT_SECRET, (err, decoded: any) => {
+  jwt.verify(token, JWT_SECRET, async (err, decoded: any) => {
     if (err) {
       return res.status(403).json({ message: "Invalid or expired token" });
     }
 
-    req.user = {
-      userId: decoded.userId,
-      email: decoded.email,
-      role: decoded.role
-    };
-    next();
+    try {
+      const user = await prisma.user.findUnique({ where: { id: decoded.userId } });
+      if (!user?.isActive) return res.status(403).json({ message: "Invalid or expired token" });
+      req.user = { userId: user.id, email: user.email, role: user.role };
+      next();
+    } catch (error) { next(error); }
   });
 }
 
@@ -42,7 +43,7 @@ export function generateToken(payload: { userId: number; email: string; role: st
 }
 
 export function requireAdmin(req: AuthRequest, res: Response, next: NextFunction) {
-  if (req.user?.role !== "ADMIN") {
+  if (req.user?.role !== "ADMIN" && req.user?.role !== "SUPER_ADMIN") {
     return res.status(403).json({ message: "Administrator access required" });
   }
   next();

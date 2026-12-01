@@ -39,6 +39,13 @@ export interface CreateProductData {
     isPrimary?: boolean;
   }[];
   retainedImageIds?: number[];
+  sku?: string;
+  barcode?: string;
+  supplierPartNumber?: string;
+  oemPartNumber?: string;
+  unitOfMeasure?: string;
+  reorderPoint?: number;
+  publicationEnabled?: boolean;
 }
 
 export interface FrontendProduct {
@@ -52,6 +59,8 @@ export interface FrontendProduct {
   price: number;
   originalPrice: number | null;
   availability: "Available" | "Sold Out";
+  inventoryTracked: boolean;
+  onlineAvailableQuantity: number | null;
   image: string;
   description: string;
   compatibility: string[];
@@ -92,6 +101,10 @@ const PRODUCT_INCLUDE = {
       { id: "asc" as const },
     ],
   },
+  balances: {
+    where: { warehouse: { code: "MAIN" } },
+    select: { onlineAllocated: true, onlineReserved: true },
+  },
 } satisfies Prisma.ProductInclude;
 
 const CATEGORY_LABELS: Record<ProductType, "Spare Parts" | "Accessories"> = {
@@ -122,11 +135,11 @@ function resolveImageUrl(url: string): string {
 }
 
 export async function listProducts(
-  filters: ProductFilters = {}
+  filters: ProductFilters = {}, includeUnpublished = false
 ): Promise<FrontendProduct[]> {
   const { make, model, year, side, category } = filters;
 
-  const conditions: Prisma.ProductWhereInput[] = [];
+  const conditions: Prisma.ProductWhereInput[] = includeUnpublished ? [] : [{ publicationEnabled: true }];
 
   if (category) {
     const productType = mapCategoryLabelToType(category);
@@ -191,10 +204,10 @@ export async function listProducts(
 }
 
 export async function getProductById(
-  id: number
+  id: number, includeUnpublished = false
 ): Promise<FrontendProduct | null> {
-  const product = await prisma.product.findUnique({
-    where: { id },
+  const product = await prisma.product.findFirst({
+    where: { id, ...(includeUnpublished ? {} : { publicationEnabled: true }) },
     include: PRODUCT_INCLUDE,
   });
 
@@ -208,8 +221,8 @@ export async function getProductById(
 export async function getProductBySlug(
   slug: string
 ): Promise<FrontendProduct | null> {
-  const product = await prisma.product.findUnique({
-    where: { slug },
+  const product = await prisma.product.findFirst({
+    where: { slug, publicationEnabled: true },
     include: PRODUCT_INCLUDE,
   });
 
@@ -411,6 +424,9 @@ function generateSlug(name: string): string {
 }
 
 function mapDbProductToFrontend(product: ProductWithRelations): FrontendProduct {
+  const onlineAvailableQuantity = product.inventoryTrackingEnabled
+    ? Math.max(0, (product.balances[0]?.onlineAllocated ?? 0) - (product.balances[0]?.onlineReserved ?? 0))
+    : null;
   const primaryFitment = product.fitments[0];
   const representativeYear =
     product.mainYear ??
@@ -454,9 +470,12 @@ function mapDbProductToFrontend(product: ProductWithRelations): FrontendProduct 
         ? Number(product.originalPrice)
         : null,
     availability:
-      product.availabilityStatus === AvailabilityStatus.AVAILABLE
+      product.availabilityStatus === AvailabilityStatus.AVAILABLE &&
+      (!product.inventoryTrackingEnabled || (onlineAvailableQuantity ?? 0) > 0)
         ? "Available"
         : "Sold Out",
+    inventoryTracked: product.inventoryTrackingEnabled,
+    onlineAvailableQuantity,
     image: resolveImageUrl(primaryImage),
     description: product.description,
     compatibility,

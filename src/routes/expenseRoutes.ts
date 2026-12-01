@@ -1,0 +1,17 @@
+import { Router } from "express";
+import { requireWarehouseAuth, requireWarehousePermission, WarehouseRequest } from "../middleware/warehouseAuth";
+import { createCategory, createExpense, expenseId, expenseOverview, getExpense, listCategories, listExpenses, postExpense, updateCategory, updateExpense, voidExpense } from "../services/expenseService";
+const router = Router(); router.use(requireWarehouseAuth, requireWarehousePermission("expenses.manage"));
+const run = (work: (req: WarehouseRequest) => Promise<unknown>, status = 200) => async (req: WarehouseRequest, res: any, next: any) => { try { res.status(status).json(await work(req)); } catch (error) { next(error); } };
+const id = (req: WarehouseRequest) => expenseId(req.params.id);
+router.get("/expense-categories", run((req) => listCategories(req.query)));
+router.post("/expense-categories", run((req) => createCategory(req.body, req.user!.userId), 201));
+router.patch("/expense-categories/:id", run((req) => updateCategory(id(req), req.body, req.user!.userId)));
+router.get("/expenses/overview", run(() => expenseOverview()));
+router.get("/expenses", run((req) => listExpenses(req.query)));
+router.post("/expenses", run((req) => createExpense(req.body, req.user!.userId), 201));
+router.get("/expenses/:id", run((req) => getExpense(id(req))));
+router.patch("/expenses/:id", run((req) => updateExpense(id(req), req.body, req.user!.userId)));
+router.post("/expenses/:id/post", run((req) => postExpense(id(req), req.body?.idempotencyKey, req.user!.userId)));
+router.post("/expenses/:id/void", run((req) => voidExpense(id(req), req.body, req.user!.userId)));
+export default router;

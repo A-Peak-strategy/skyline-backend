@@ -1,13 +1,8 @@
-import { Prisma } from "@prisma/client";
+import { Prisma, UserRole } from "@prisma/client";
 import { prisma } from "../prismaClient";
 import bcrypt from "bcryptjs";
 import { generateToken } from "../middleware/authMiddleware";
 
-// Define UserRole locally if not exported from Prisma
-enum UserRole {
-  USER = "USER",
-  ADMIN = "ADMIN"
-}
 
 export interface SignupData {
   firstName: string;
@@ -60,7 +55,7 @@ export async function signupUser(data: SignupData): Promise<AuthResponse> {
         lastName: lastName.trim(),
         email: email.toLowerCase().trim(),
         password: hashedPassword,
-        role: UserRole.ADMIN,
+        role: UserRole.USER,
       },
     });
 
@@ -95,6 +90,7 @@ export async function loginUser(data: LoginData): Promise<AuthResponse> {
     if (!user) {
       throw new Error("Invalid credentials");
     }
+    if (!user.isActive) throw new Error("Invalid credentials");
 
     // Verify password
     const isPasswordValid = await bcrypt.compare(password, user.password);
@@ -127,7 +123,7 @@ export async function getUserProfile(userId: number): Promise<FrontendUser> {
       where: { id: userId }
     });
 
-    if (!user) {
+    if (!user || !user.isActive) {
       throw new Error("User not found");
     }
 

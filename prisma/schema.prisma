@@ -36,6 +36,48 @@ enum OrderStatus {
 enum UserRole {
   USER
   ADMIN
+  SUPER_ADMIN
+  WAREHOUSE_MANAGER
+  WAREHOUSE_CLERK
+  VIEWER
+}
+
+enum DocumentStatus {
+  DRAFT
+  APPROVED
+  PARTIAL
+  POSTED
+  CANCELLED
+}
+
+enum QuotationStatus {
+  DRAFT
+  ISSUED
+  ACCEPTED
+  REJECTED
+  CONVERTED
+  CANCELLED
+}
+
+enum MovementType {
+  OPENING
+  RECEIPT
+  SALE
+  RETURN
+  ADJUSTMENT
+  REVERSAL
+  SUPPLIER_RETURN
+}
+
+enum SalesChannel {
+  ONLINE
+  OFFLINE
+}
+
+enum InvoicePaymentStatus {
+  UNPAID
+  PARTIALLY_PAID
+  PAID
 }
 
 model Brand {
@@ -78,6 +120,14 @@ model Product {
   mainYear           Int?
   createdAt          DateTime            @default(now())
   updatedAt          DateTime            @updatedAt
+  sku                String?             @unique
+  barcode            String?             @unique
+  supplierPartNumber String?
+  oemPartNumber      String?
+  unitOfMeasure      String              @default("EACH")
+  inventoryTrackingEnabled Boolean       @default(false)
+  publicationEnabled Boolean             @default(true)
+  reorderPoint       Int?                @default(0)
 
   brand      Brand        @relation(fields: [brandId], references: [id])
   brandId    Int
@@ -91,6 +141,17 @@ model Product {
   fitments   ProductFitment[]
   images     ProductImage[]
   orders     Order[]
+  balances   InventoryBalance[]
+  movements  StockMovement[]
+  reservations InventoryReservation[]
+  allocationEvents OnlineAllocationEvent[]
+  purchaseItems PurchaseOrderItem[]
+  receiptItems GoodsReceiptItem[]
+  quotationItems QuotationItem[]
+  salesItems SalesOrderItem[]
+  invoiceItems SalesInvoiceItem[]
+  returnItems SalesReturnItem[]
+  adjustments InventoryAdjustment[]
 }
 
 model ProductFitment {
@@ -124,6 +185,7 @@ model Order {
 
   product        Product     @relation(fields: [productId], references: [id])
   productId      Int
+  salesOrder SalesOrder?
 }
 
 model ContactMessage {
@@ -142,8 +204,631 @@ model User {
   email     String   @unique
   password  String
   role      UserRole @default(ADMIN)
+  isActive  Boolean  @default(true)
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
+  movements StockMovement[]
+  allocationEvents OnlineAllocationEvent[]
+  auditEvents AuditLog[]
+  sessions AuthSession[]
+  adjustments InventoryAdjustment[]
+  createdPurchaseOrders PurchaseOrder[] @relation("PurchaseOrderCreator")
+  confirmedPurchaseOrders PurchaseOrder[] @relation("PurchaseOrderConfirmer")
+  receivedGoods GoodsReceipt[] @relation("GoodsReceiptReceiver")
+  createdQuotations Quotation[] @relation("QuotationCreator")
+  createdSalesOrders SalesOrder[] @relation("SalesOrderCreator")
+  confirmedSalesOrders SalesOrder[] @relation("SalesOrderConfirmer")
+  fulfilledSalesOrders SalesOrder[] @relation("SalesOrderFulfiller")
+  issuedSalesInvoices SalesInvoice[] @relation("SalesInvoiceIssuer")
+  recordedCustomerPayments CustomerPayment[] @relation("CustomerPaymentRecorder")
+  createdSalesReturns SalesReturn[] @relation("SalesReturnCreator")
+  approvedSalesReturns SalesReturn[] @relation("SalesReturnApprover")
+  postedSalesReturns SalesReturn[] @relation("SalesReturnPoster")
+  issuedCreditNotes CreditNote[] @relation("CreditNoteIssuer")
+  recordedRefunds CustomerRefund[] @relation("CustomerRefundRecorder")
+  createdSupplierReturns SupplierReturn[] @relation("SupplierReturnCreator")
+  postedSupplierReturns SupplierReturn[] @relation("SupplierReturnPoster")
+  createdExpenses Expense[] @relation("ExpenseCreator")
+  postedExpenses Expense[] @relation("ExpensePoster")
 
   @@map("users")
+}
+
+model Warehouse {
+  id Int @id @default(autoincrement())
+  code String @unique
+  name String
+  balances InventoryBalance[]
+  movements StockMovement[]
+  reservations InventoryReservation[]
+  allocationEvents OnlineAllocationEvent[]
+  bins WarehouseBin[]
+  adjustments InventoryAdjustment[]
+  purchaseOrders PurchaseOrder[]
+  goodsReceipts GoodsReceipt[]
+}
+
+model WarehouseBin {
+  id Int @id @default(autoincrement())
+  warehouseId Int
+  code String
+  warehouse Warehouse @relation(fields: [warehouseId], references: [id], onDelete: Restrict)
+  @@unique([warehouseId, code])
+}
+
+model InventoryBalance {
+  id Int @id @default(autoincrement())
+  warehouseId Int
+  productId Int
+  onHand Int @default(0)
+  onlineAllocated Int @default(0)
+  onlineReserved Int @default(0)
+  offlineReserved Int @default(0)
+  movingAverageCost Decimal @default(0) @db.Decimal(18, 4)
+  updatedAt DateTime @updatedAt
+  warehouse Warehouse @relation(fields: [warehouseId], references: [id], onDelete: Restrict)
+  product Product @relation(fields: [productId], references: [id], onDelete: Restrict)
+  @@unique([warehouseId, productId])
+}
+
+model StockMovement {
+  id BigInt @id @default(autoincrement())
+  warehouseId Int
+  productId Int
+  actorId Int?
+  type MovementType
+  quantityDelta Int
+  unitCost Decimal @db.Decimal(18, 4)
+  valueDelta Decimal @db.Decimal(18, 4)
+  reason String?
+  sourceType String
+  sourceId String
+  idempotencyKey String @unique
+  createdAt DateTime @default(now())
+  warehouse Warehouse @relation(fields: [warehouseId], references: [id], onDelete: Restrict)
+  product Product @relation(fields: [productId], references: [id], onDelete: Restrict)
+  actor User? @relation(fields: [actorId], references: [id], onDelete: Restrict)
+  @@index([productId, warehouseId, createdAt])
+  @@index([sourceType, sourceId])
+}
+
+model InventoryReservation {
+  id BigInt @id @default(autoincrement())
+  warehouseId Int
+  productId Int
+  sourceType String
+  sourceId String
+  channel SalesChannel
+  quantity Int
+  releasedAt DateTime?
+  consumedAt DateTime?
+  createdAt DateTime @default(now())
+  warehouse Warehouse @relation(fields: [warehouseId], references: [id], onDelete: Restrict)
+  product Product @relation(fields: [productId], references: [id], onDelete: Restrict)
+  @@unique([sourceType, sourceId, productId])
+  @@index([warehouseId, productId, releasedAt])
+}
+
+model OnlineAllocationEvent {
+  id BigInt @id @default(autoincrement())
+  warehouseId Int
+  productId Int
+  actorId Int?
+  quantityDelta Int
+  reason String
+  idempotencyKey String @unique
+  createdAt DateTime @default(now())
+  warehouse Warehouse @relation(fields: [warehouseId], references: [id], onDelete: Restrict)
+  product Product @relation(fields: [productId], references: [id], onDelete: Restrict)
+  actor User? @relation(fields: [actorId], references: [id], onDelete: Restrict)
+  @@index([warehouseId, productId, createdAt])
+}
+
+model AuditLog {
+  id BigInt @id @default(autoincrement())
+  actorId Int?
+  action String
+  entityType String
+  entityId String
+  detail Json?
+  createdAt DateTime @default(now())
+  actor User? @relation(fields: [actorId], references: [id], onDelete: Restrict)
+  @@index([entityType, entityId, createdAt])
+}
+
+model Supplier {
+  id Int @id @default(autoincrement())
+  name String
+  code String? @unique
+  contactPerson String?
+  email String?
+  phone String?
+  alternatePhone String?
+  address String?
+  city String?
+  country String?
+  taxReference String?
+  paymentTerms String?
+  notes String? @db.Text
+  isActive Boolean @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @default(now()) @updatedAt
+  purchaseOrders PurchaseOrder[]
+  receipts GoodsReceipt[]
+  supplierReturns SupplierReturn[]
+  @@index([name])
+}
+
+model PurchaseOrder {
+  id Int @id @default(autoincrement())
+  number String @unique
+  supplierId Int
+  warehouseId Int?
+  status DocumentStatus @default(DRAFT)
+  orderDate DateTime @default(now())
+  expectedDeliveryDate DateTime?
+  currency String @default("LKR") @db.VarChar(3)
+  supplierReference String?
+  supplierSnapshot Json?
+  notes String? @db.Text
+  internalRemarks String? @db.Text
+  createdById Int?
+  confirmedById Int?
+  confirmedAt DateTime?
+  updatedAt DateTime @default(now()) @updatedAt
+  createdAt DateTime @default(now())
+  supplier Supplier @relation(fields: [supplierId], references: [id], onDelete: Restrict)
+  warehouse Warehouse? @relation(fields: [warehouseId], references: [id], onDelete: Restrict)
+  createdBy User? @relation("PurchaseOrderCreator", fields: [createdById], references: [id], onDelete: Restrict)
+  confirmedBy User? @relation("PurchaseOrderConfirmer", fields: [confirmedById], references: [id], onDelete: Restrict)
+  items PurchaseOrderItem[]
+  receipts GoodsReceipt[]
+  @@index([supplierId, status, orderDate])
+}
+
+model PurchaseOrderItem {
+  id Int @id @default(autoincrement())
+  purchaseOrderId Int
+  productId Int
+  quantity Int
+  receivedQuantity Int @default(0)
+  unitCost Decimal @db.Decimal(18, 4)
+  skuSnapshot String?
+  productNameSnapshot String?
+  purchaseOrder PurchaseOrder @relation(fields: [purchaseOrderId], references: [id], onDelete: Restrict)
+  product Product @relation(fields: [productId], references: [id], onDelete: Restrict)
+  receiptItems GoodsReceiptItem[]
+  @@unique([purchaseOrderId, productId])
+}
+
+model GoodsReceipt {
+  id Int @id @default(autoincrement())
+  number String @unique
+  purchaseOrderId Int?
+  supplierId Int?
+  warehouseId Int?
+  status DocumentStatus @default(DRAFT)
+  receivedAt DateTime?
+  postedAt DateTime?
+  receivedById Int?
+  deliveryNoteReference String?
+  supplierInvoiceReference String?
+  notes String? @db.Text
+  idempotencyKey String? @unique
+  requestHash String? @db.VarChar(64)
+  createdAt DateTime @default(now())
+  purchaseOrder PurchaseOrder? @relation(fields: [purchaseOrderId], references: [id], onDelete: Restrict)
+  supplier Supplier? @relation(fields: [supplierId], references: [id], onDelete: Restrict)
+  warehouse Warehouse? @relation(fields: [warehouseId], references: [id], onDelete: Restrict)
+  receivedBy User? @relation("GoodsReceiptReceiver", fields: [receivedById], references: [id], onDelete: Restrict)
+  items GoodsReceiptItem[]
+  supplierReturns SupplierReturn[]
+  @@index([purchaseOrderId, receivedAt])
+}
+
+model GoodsReceiptItem {
+  id Int @id @default(autoincrement())
+  receiptId Int
+  purchaseOrderItemId Int?
+  productId Int
+  quantity Int
+  unitCost Decimal @db.Decimal(18, 4)
+  receipt GoodsReceipt @relation(fields: [receiptId], references: [id], onDelete: Restrict)
+  purchaseOrderItem PurchaseOrderItem? @relation(fields: [purchaseOrderItemId], references: [id], onDelete: Restrict)
+  product Product @relation(fields: [productId], references: [id], onDelete: Restrict)
+  supplierReturnItems SupplierReturnItem[]
+  @@unique([receiptId, purchaseOrderItemId])
+}
+
+model Customer {
+  id Int @id @default(autoincrement())
+  name String
+  code String? @unique
+  kind String @default("INDIVIDUAL") @db.VarChar(16)
+  email String?
+  phone String?
+  billingAddress String?
+  deliveryAddress String?
+  vehicleNotes String? @db.Text
+  notes String? @db.Text
+  isActive Boolean @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @default(now()) @updatedAt
+  quotations Quotation[]
+  salesOrders SalesOrder[]
+  returns SalesReturn[]
+  invoices SalesInvoice[]
+  @@index([name])
+}
+
+model Quotation {
+  id Int @id @default(autoincrement())
+  number String @unique
+  customerId Int?
+  status QuotationStatus @default(DRAFT)
+  issueDate DateTime?
+  expiresAt DateTime?
+  issuedAt DateTime?
+  notes String? @db.Text
+  terms String? @db.Text
+  customerSnapshot Json?
+  createdById Int?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @default(now()) @updatedAt
+  customer Customer? @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  createdBy User? @relation("QuotationCreator", fields: [createdById], references: [id], onDelete: Restrict)
+  items QuotationItem[]
+  salesOrders SalesOrder[]
+  @@index([customerId, status, createdAt])
+}
+
+model QuotationItem {
+  id Int @id @default(autoincrement())
+  quotationId Int
+  productId Int
+  quantity Int
+  unitPrice Decimal @db.Decimal(18, 4)
+  productNameSnapshot String?
+  skuSnapshot String?
+  quotation Quotation @relation(fields: [quotationId], references: [id], onDelete: Restrict)
+  product Product @relation(fields: [productId], references: [id], onDelete: Restrict)
+  @@unique([quotationId, productId])
+}
+
+model SalesOrder {
+  id Int @id @default(autoincrement())
+  number String @unique
+  customerId Int?
+  quotationId Int?
+  legacyOrderId Int? @unique
+  channel SalesChannel
+  status DocumentStatus @default(DRAFT)
+  orderDate DateTime @default(now())
+  notes String? @db.Text
+  customerSnapshot Json?
+  createdById Int?
+  confirmedById Int?
+  confirmedAt DateTime?
+  fulfilledById Int?
+  fulfilledAt DateTime?
+  confirmationKey String? @unique
+  createdAt DateTime @default(now())
+  updatedAt DateTime @default(now()) @updatedAt
+  customer Customer? @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  quotation Quotation? @relation(fields: [quotationId], references: [id], onDelete: Restrict)
+  legacyOrder Order? @relation(fields: [legacyOrderId], references: [id], onDelete: Restrict)
+  createdBy User? @relation("SalesOrderCreator", fields: [createdById], references: [id], onDelete: Restrict)
+  confirmedBy User? @relation("SalesOrderConfirmer", fields: [confirmedById], references: [id], onDelete: Restrict)
+  fulfilledBy User? @relation("SalesOrderFulfiller", fields: [fulfilledById], references: [id], onDelete: Restrict)
+  items SalesOrderItem[]
+  invoices SalesInvoice[]
+  @@unique([quotationId])
+  @@index([customerId, status, orderDate])
+}
+
+model SalesOrderItem {
+  id Int @id @default(autoincrement())
+  salesOrderId Int
+  productId Int
+  quantity Int
+  unitPrice Decimal @db.Decimal(18, 4)
+  productNameSnapshot String?
+  skuSnapshot String?
+  salesOrder SalesOrder @relation(fields: [salesOrderId], references: [id], onDelete: Restrict)
+  product Product @relation(fields: [productId], references: [id], onDelete: Restrict)
+  invoiceItems SalesInvoiceItem[]
+  @@unique([salesOrderId, productId])
+}
+
+model SalesInvoice {
+  id Int @id @default(autoincrement())
+  number String @unique
+  salesOrderId Int
+  customerId Int?
+  status DocumentStatus @default(DRAFT)
+  postedAt DateTime?
+  fulfillmentKey String? @unique
+  customerSnapshot Json?
+  issuedById Int?
+  currency String @default("LKR") @db.VarChar(3)
+  paymentStatus InvoicePaymentStatus @default(UNPAID)
+  paidAmount Decimal @default(0) @db.Decimal(18, 2)
+  total Decimal @default(0) @db.Decimal(18, 2)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @default(now()) @updatedAt
+  salesOrder SalesOrder @relation(fields: [salesOrderId], references: [id], onDelete: Restrict)
+  customer Customer? @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  issuedBy User? @relation("SalesInvoiceIssuer", fields: [issuedById], references: [id], onDelete: Restrict)
+  items SalesInvoiceItem[]
+  payments CustomerPayment[]
+  returns SalesReturn[]
+  creditNotes CreditNote[]
+  refunds CustomerRefund[]
+  @@unique([salesOrderId])
+  @@index([customerId, paymentStatus, postedAt])
+}
+
+model SalesInvoiceItem {
+  id Int @id @default(autoincrement())
+  invoiceId Int
+  salesOrderItemId Int?
+  productId Int
+  quantity Int
+  unitPrice Decimal @db.Decimal(18, 4)
+  unitCost Decimal @db.Decimal(18, 4)
+  productNameSnapshot String?
+  skuSnapshot String?
+  lineTotal Decimal @default(0) @db.Decimal(18, 2)
+  invoice SalesInvoice @relation(fields: [invoiceId], references: [id], onDelete: Restrict)
+  salesOrderItem SalesOrderItem? @relation(fields: [salesOrderItemId], references: [id], onDelete: Restrict)
+  product Product @relation(fields: [productId], references: [id], onDelete: Restrict)
+  returnItems SalesReturnItem[]
+}
+
+model CustomerPayment {
+  id Int @id @default(autoincrement())
+  number String @unique
+  invoiceId Int
+  amount Decimal @db.Decimal(18, 2)
+  method String
+  reference String?
+  notes String? @db.Text
+  idempotencyKey String? @unique
+  receivedById Int?
+  balanceAfter Decimal @default(0) @db.Decimal(18, 2)
+  paidAt DateTime @default(now())
+  createdAt DateTime @default(now())
+  invoice SalesInvoice @relation(fields: [invoiceId], references: [id], onDelete: Restrict)
+  receivedBy User? @relation("CustomerPaymentRecorder", fields: [receivedById], references: [id], onDelete: Restrict)
+  @@index([invoiceId, paidAt])
+}
+
+model SalesReturn {
+  id Int @id @default(autoincrement())
+  number String @unique
+  invoiceId Int
+  customerId Int?
+  reason String @db.Text
+  createdById Int?
+  approvedById Int?
+  postedById Int?
+  approvedAt DateTime?
+  postedAt DateTime?
+  postKey String? @unique
+  status DocumentStatus @default(DRAFT)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @default(now()) @updatedAt
+  invoice SalesInvoice @relation(fields: [invoiceId], references: [id], onDelete: Restrict)
+  customer Customer? @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  createdBy User? @relation("SalesReturnCreator", fields: [createdById], references: [id], onDelete: Restrict)
+  approvedBy User? @relation("SalesReturnApprover", fields: [approvedById], references: [id], onDelete: Restrict)
+  postedBy User? @relation("SalesReturnPoster", fields: [postedById], references: [id], onDelete: Restrict)
+  items SalesReturnItem[]
+  creditNotes CreditNote[]
+  @@index([invoiceId, status])
+}
+
+model SalesReturnItem {
+  id Int @id @default(autoincrement())
+  salesReturnId Int
+  invoiceItemId Int
+  productId Int
+  quantity Int
+  restockable Boolean
+  condition String @default("UNSPECIFIED") @db.VarChar(32)
+  reason String? @db.Text
+  unitCostSnapshot Decimal @default(0) @db.Decimal(18, 4)
+  creditAmount Decimal @default(0) @db.Decimal(18, 2)
+  salesReturn SalesReturn @relation(fields: [salesReturnId], references: [id], onDelete: Restrict)
+  invoiceItem SalesInvoiceItem @relation(fields: [invoiceItemId], references: [id], onDelete: Restrict)
+  product Product @relation(fields: [productId], references: [id], onDelete: Restrict)
+  creditNoteItem CreditNoteItem?
+  @@unique([salesReturnId, invoiceItemId])
+}
+
+model CreditNote {
+  id Int @id @default(autoincrement())
+  number String @unique
+  invoiceId Int
+  salesReturnId Int @unique
+  amount Decimal @db.Decimal(18, 2)
+  status DocumentStatus @default(DRAFT)
+  issuedAt DateTime?
+  issuedById Int?
+  reason String? @db.Text
+  invoice SalesInvoice @relation(fields: [invoiceId], references: [id], onDelete: Restrict)
+  salesReturn SalesReturn @relation(fields: [salesReturnId], references: [id], onDelete: Restrict)
+  issuedBy User? @relation("CreditNoteIssuer", fields: [issuedById], references: [id], onDelete: Restrict)
+  items CreditNoteItem[]
+  refunds CustomerRefund[]
+  @@index([invoiceId, status])
+}
+
+model CreditNoteItem {
+  id Int @id @default(autoincrement())
+  creditNoteId Int
+  salesReturnItemId Int @unique
+  productId Int
+  productName String
+  sku String?
+  quantity Int
+  unitPrice Decimal @db.Decimal(18, 4)
+  amount Decimal @db.Decimal(18, 2)
+  creditNote CreditNote @relation(fields: [creditNoteId], references: [id], onDelete: Restrict)
+  salesReturnItem SalesReturnItem @relation(fields: [salesReturnItemId], references: [id], onDelete: Restrict)
+  @@index([creditNoteId])
+}
+
+model CustomerRefund {
+  id Int @id @default(autoincrement())
+  number String @unique
+  invoiceId Int
+  creditNoteId Int
+  amount Decimal @db.Decimal(18, 2)
+  method String
+  reference String?
+  notes String? @db.Text
+  idempotencyKey String @unique
+  refundableAfter Decimal @db.Decimal(18, 2)
+  refundedAt DateTime @default(now())
+  recordedById Int
+  createdAt DateTime @default(now())
+  invoice SalesInvoice @relation(fields: [invoiceId], references: [id], onDelete: Restrict)
+  creditNote CreditNote @relation(fields: [creditNoteId], references: [id], onDelete: Restrict)
+  recordedBy User @relation("CustomerRefundRecorder", fields: [recordedById], references: [id], onDelete: Restrict)
+  @@index([invoiceId, refundedAt])
+}
+
+model SupplierReturn {
+  id Int @id @default(autoincrement())
+  number String @unique
+  supplierId Int
+  goodsReceiptId Int
+  status DocumentStatus @default(DRAFT)
+  reason String @db.Text
+  supplierReference String?
+  postKey String? @unique
+  claimAmount Decimal @default(0) @db.Decimal(18, 2)
+  carryingValue Decimal @default(0) @db.Decimal(18, 4)
+  createdById Int
+  postedById Int?
+  postedAt DateTime?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @default(now()) @updatedAt
+  supplier Supplier @relation(fields: [supplierId], references: [id], onDelete: Restrict)
+  goodsReceipt GoodsReceipt @relation(fields: [goodsReceiptId], references: [id], onDelete: Restrict)
+  createdBy User @relation("SupplierReturnCreator", fields: [createdById], references: [id], onDelete: Restrict)
+  postedBy User? @relation("SupplierReturnPoster", fields: [postedById], references: [id], onDelete: Restrict)
+  items SupplierReturnItem[]
+  @@index([supplierId, status, createdAt])
+}
+
+model SupplierReturnItem {
+  id Int @id @default(autoincrement())
+  supplierReturnId Int
+  goodsReceiptItemId Int
+  productId Int
+  quantity Int
+  receiptUnitCost Decimal @db.Decimal(18, 4)
+  issuedUnitCost Decimal? @db.Decimal(18, 4)
+  claimAmount Decimal @default(0) @db.Decimal(18, 2)
+  carryingValue Decimal @default(0) @db.Decimal(18, 4)
+  supplierReturn SupplierReturn @relation(fields: [supplierReturnId], references: [id], onDelete: Restrict)
+  goodsReceiptItem GoodsReceiptItem @relation(fields: [goodsReceiptItemId], references: [id], onDelete: Restrict)
+  @@unique([supplierReturnId, goodsReceiptItemId])
+  @@index([goodsReceiptItemId])
+}
+
+model ExpenseCategory {
+  id Int @id @default(autoincrement())
+  name String @unique
+  description String?
+  isActive Boolean @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @default(now()) @updatedAt
+  expenses Expense[]
+}
+
+model Expense {
+  id Int @id @default(autoincrement())
+  number String @unique
+  categoryId Int
+  amount Decimal @db.Decimal(18, 2)
+  description String?
+  paymentMethod String?
+  payee String?
+  reference String?
+  notes String? @db.Text
+  postKey String? @unique
+  createdById Int?
+  postedById Int?
+  postedAt DateTime?
+  voidedAt DateTime?
+  voidReason String? @db.Text
+  createdAt DateTime @default(now())
+  updatedAt DateTime @default(now()) @updatedAt
+  status DocumentStatus @default(DRAFT)
+  incurredAt DateTime
+  category ExpenseCategory @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+  createdBy User? @relation("ExpenseCreator", fields: [createdById], references: [id], onDelete: Restrict)
+  postedBy User? @relation("ExpensePoster", fields: [postedById], references: [id], onDelete: Restrict)
+  @@index([categoryId, status, incurredAt])
+}
+
+model DocumentSequence {
+  prefix String @id
+  nextValue BigInt @default(1)
+}
+
+model RoleDefinition {
+  code UserRole @id
+  description String
+  permissions RolePermission[]
+}
+
+model Permission {
+  code String @id
+  description String
+  roles RolePermission[]
+}
+
+model RolePermission {
+  roleCode UserRole
+  permissionCode String
+  role RoleDefinition @relation(fields: [roleCode], references: [code], onDelete: Restrict)
+  permission Permission @relation(fields: [permissionCode], references: [code], onDelete: Restrict)
+  @@id([roleCode, permissionCode])
+}
+
+model AuthSession {
+  id String @id
+  userId Int
+  tokenHash String @unique
+  expiresAt DateTime
+  revokedAt DateTime?
+  createdAt DateTime @default(now())
+  user User @relation(fields: [userId], references: [id], onDelete: Restrict)
+  @@index([userId, expiresAt])
+}
+
+model SystemSetting {
+  key String @id
+  value String
+  updatedAt DateTime @updatedAt
+}
+
+model InventoryAdjustment {
+  id BigInt @id @default(autoincrement())
+  warehouseId Int
+  productId Int
+  actorId Int?
+  status DocumentStatus @default(DRAFT)
+  quantityDelta Int
+  reason String
+  createdAt DateTime @default(now())
+  postedAt DateTime?
+  warehouse Warehouse @relation(fields: [warehouseId], references: [id], onDelete: Restrict)
+  product Product @relation(fields: [productId], references: [id], onDelete: Restrict)
+  actor User? @relation(fields: [actorId], references: [id], onDelete: Restrict)
+  @@index([warehouseId, productId, createdAt])
 }

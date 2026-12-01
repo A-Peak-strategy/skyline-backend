@@ -1,0 +1,38 @@
+import { Router } from "express";
+import PDFDocument from "pdfkit";
+import { requireWarehouseAuth, requireWarehousePermission, WarehouseRequest } from "../middleware/warehouseAuth";
+import { cancelSupplierReturn, createSalesReturn, createSupplierReturn, financialSummary, getCreditNote, getRefund, getSalesReturn, getSupplierReturn, invoiceReturnable, listCreditNotes, listRefunds, listSalesReturns, listSupplierReturns, postSalesReturn, postSupplierReturn, recordRefund, returnId, returnsOverview, supplierReturnable, transitionSalesReturn, updateSalesReturn, updateSupplierReturn } from "../services/returnsService";
+
+const router = Router(); router.use(requireWarehouseAuth);
+const sales = requireWarehousePermission("sales.manage"), returns = requireWarehousePermission("returns.manage"), refunds = requireWarehousePermission("refunds.manage"), purchasing = requireWarehousePermission("purchasing.manage");
+const run = (work: (req: WarehouseRequest) => Promise<unknown>, status = 200) => async (req: WarehouseRequest, res: any, next: any) => { try { res.status(status).json(await work(req)); } catch (error) { next(error); } };
+const id = (req: WarehouseRequest) => returnId(req.params.id);
+const headers = (res: any, filename: string) => { res.setHeader("Content-Type", "application/pdf"); res.setHeader("Content-Disposition", `attachment; filename="${filename}"`); res.setHeader("Cache-Control", "private, no-store"); };
+const lkr = (raw: string) => `LKR ${Number(raw).toLocaleString("en-LK", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+
+router.get("/returns/overview", returns, run(() => returnsOverview()));
+router.get("/invoices/:id/financials", sales, run((req) => financialSummary(id(req))));
+router.get("/invoices/:id/returnable", returns, run((req) => invoiceReturnable(id(req))));
+router.get("/goods-receipts/:id/returnable", returns, purchasing, run((req) => supplierReturnable(id(req))));
+router.get("/customer-returns", returns, run((req) => listSalesReturns(req.query)));
+router.post("/customer-returns", returns, run((req) => createSalesReturn(req.body, req.user!.userId), 201));
+router.get("/customer-returns/:id", returns, run((req) => getSalesReturn(id(req))));
+router.patch("/customer-returns/:id", returns, run((req) => updateSalesReturn(id(req), req.body, req.user!.userId)));
+router.post("/customer-returns/:id/approve", returns, run((req) => transitionSalesReturn(id(req), "approve", req.user!.userId)));
+router.post("/customer-returns/:id/cancel", returns, run((req) => transitionSalesReturn(id(req), "cancel", req.user!.userId)));
+router.post("/customer-returns/:id/post", returns, run((req) => postSalesReturn(id(req), req.body?.idempotencyKey, req.user!.userId)));
+router.get("/credit-notes", returns, run((req) => listCreditNotes(req.query)));
+router.get("/credit-notes/:id", returns, run((req) => getCreditNote(id(req))));
+router.get("/credit-notes/:id/pdf", returns, async (req: WarehouseRequest, res, next) => { try { const note = await getCreditNote(id(req)); const customer = note.invoice.customerSnapshot && typeof note.invoice.customerSnapshot === "object" && !Array.isArray(note.invoice.customerSnapshot) ? note.invoice.customerSnapshot as Record<string, any> : null; const pdf = new PDFDocument({ margin: 44, size: "A4", info: { Title: `Credit Note ${note.number}`, Author: "Skyline" } }); headers(res, `${note.number}.pdf`); pdf.pipe(res); pdf.font("Helvetica-Bold").fontSize(20).text(process.env.SKYLINE_BUSINESS_NAME || "Skyline"); pdf.moveDown().fontSize(16).text(`Credit Note ${note.number}`); pdf.font("Helvetica").fontSize(10).moveDown().text(`Issued: ${new Date(note.issuedAt).toLocaleDateString("en-LK")}`); pdf.text(`Original invoice: ${note.invoice.number}`); pdf.text(`Customer: ${customer?.name || "Not specified"}`); pdf.text(`Return: ${note.salesReturn.number}`); pdf.text(`Reason: ${note.reason || note.salesReturn.reason}`); pdf.moveDown(); for (const line of note.items) { if (pdf.y > 700) pdf.addPage(); pdf.text(`${line.productName}${line.sku ? ` / ${line.sku}` : ""} — ${line.quantity} × ${lkr(line.unitPrice)} = ${lkr(line.amount)}`); } pdf.moveDown().font("Helvetica-Bold").text(`Credit amount: ${lkr(note.amount)}`, { align: "right" }); pdf.font("Helvetica").fontSize(8).moveDown().text("A credit note reduces the invoice value. It is not proof of a cash refund."); pdf.end(); } catch (error) { next(error); } });
+router.get("/refunds", refunds, run((req) => listRefunds(req.query)));
+router.post("/invoices/:id/refunds", refunds, run((req) => recordRefund(id(req), req.body, req.user!.userId), 201));
+router.get("/invoices/:id/refunds", refunds, run((req) => listRefunds({ ...req.query, invoiceId: id(req) })));
+router.get("/refunds/:id", refunds, run((req) => getRefund(id(req))));
+router.get("/refunds/:id/receipt", refunds, async (req: WarehouseRequest, res, next) => { try { const refund = await getRefund(id(req)); const customer = refund.invoice.customerSnapshot && typeof refund.invoice.customerSnapshot === "object" && !Array.isArray(refund.invoice.customerSnapshot) ? refund.invoice.customerSnapshot as Record<string, any> : null; const pdf = new PDFDocument({ margin: 44, size: "A4", info: { Title: `Refund Record ${refund.number}`, Author: "Skyline" } }); headers(res, `${refund.number}.pdf`); pdf.pipe(res); pdf.font("Helvetica-Bold").fontSize(20).text(process.env.SKYLINE_BUSINESS_NAME || "Skyline"); pdf.moveDown().fontSize(16).text(`Refund Record ${refund.number}`); pdf.font("Helvetica").fontSize(10).moveDown().text(`Recorded: ${new Date(refund.refundedAt).toLocaleString("en-LK")}`); pdf.text(`Customer: ${customer?.name || "Not specified"}`); pdf.text(`Invoice: ${refund.invoice.number}`); pdf.text(`Credit note: ${refund.creditNote.number}`); pdf.moveDown().font("Helvetica-Bold").fontSize(13).text(`Refund amount: ${lkr(refund.amount)}`); pdf.font("Helvetica").fontSize(10).text(`Method: ${refund.method.replaceAll("_", " ")}`); if (refund.reference) pdf.text(`Reference: ${refund.reference}`); if (refund.notes) pdf.text(`Notes: ${refund.notes}`); pdf.text(`Recorded by: ${refund.recordedBy.firstName} ${refund.recordedBy.lastName}`); pdf.moveDown().text(`Refundable excess after this refund: ${lkr(refund.refundableAfter)}`); pdf.fontSize(8).moveDown().text("This is a staff-recorded refund, not independent bank or card settlement verification."); pdf.end(); } catch (error) { next(error); } });
+router.get("/supplier-returns", returns, purchasing, run((req) => listSupplierReturns(req.query)));
+router.post("/supplier-returns", returns, purchasing, run((req) => createSupplierReturn(req.body, req.user!.userId), 201));
+router.get("/supplier-returns/:id", returns, purchasing, run((req) => getSupplierReturn(id(req))));
+router.patch("/supplier-returns/:id", returns, purchasing, run((req) => updateSupplierReturn(id(req), req.body, req.user!.userId)));
+router.post("/supplier-returns/:id/post", returns, purchasing, run((req) => postSupplierReturn(id(req), req.body?.idempotencyKey, req.user!.userId)));
+router.post("/supplier-returns/:id/cancel", returns, purchasing, run((req) => cancelSupplierReturn(id(req), req.user!.userId)));
+export default router;
