@@ -200,6 +200,11 @@ ALTER TABLE `Expense` ADD CONSTRAINT `Expense_createdById_fkey` FOREIGN KEY (`cr
 ALTER TABLE `Expense` ADD CONSTRAINT `Expense_postedById_fkey` FOREIGN KEY (`postedById`) REFERENCES `users`(`id`) ON DELETE RESTRICT ON UPDATE CASCADE;
 
 -- Narrow operational grants. Legacy ADMIN and warehouse clerks receive none.
+-- Role definitions must exist before RolePermission rows; the application seed runs after migrations.
+INSERT INTO `RoleDefinition` (`code`, `description`) VALUES
+  ('SUPER_ADMIN', 'Super Admin'),
+  ('WAREHOUSE_MANAGER', 'Warehouse Manager')
+ON DUPLICATE KEY UPDATE `code` = `code`;
 INSERT INTO `Permission` (`code`, `description`) VALUES
   ('returns.manage', 'Approve and post customer and supplier returns'),
   ('refunds.manage', 'Record customer refunds'),
