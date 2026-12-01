@@ -1,5 +1,5 @@
 -- AlterTable
-ALTER TABLE `customer` ADD COLUMN `billingAddress` VARCHAR(191) NULL,
+ALTER TABLE `Customer` ADD COLUMN `billingAddress` VARCHAR(191) NULL,
     ADD COLUMN `code` VARCHAR(191) NULL,
     ADD COLUMN `createdAt` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
     ADD COLUMN `deliveryAddress` VARCHAR(191) NULL,
@@ -10,7 +10,7 @@ ALTER TABLE `customer` ADD COLUMN `billingAddress` VARCHAR(191) NULL,
     ADD COLUMN `vehicleNotes` TEXT NULL;
 
 -- AlterTable
-ALTER TABLE `quotation` ADD COLUMN `createdById` INTEGER NULL,
+ALTER TABLE `Quotation` ADD COLUMN `createdById` INTEGER NULL,
     ADD COLUMN `customerSnapshot` JSON NULL,
     ADD COLUMN `issueDate` DATETIME(3) NULL,
     ADD COLUMN `issuedAt` DATETIME(3) NULL,
@@ -20,11 +20,11 @@ ALTER TABLE `quotation` ADD COLUMN `createdById` INTEGER NULL,
     MODIFY `status` ENUM('DRAFT', 'ISSUED', 'ACCEPTED', 'REJECTED', 'CONVERTED', 'CANCELLED') NOT NULL DEFAULT 'DRAFT';
 
 -- AlterTable
-ALTER TABLE `quotationitem` ADD COLUMN `productNameSnapshot` VARCHAR(191) NULL,
+ALTER TABLE `QuotationItem` ADD COLUMN `productNameSnapshot` VARCHAR(191) NULL,
     ADD COLUMN `skuSnapshot` VARCHAR(191) NULL;
 
 -- AlterTable
-ALTER TABLE `salesorder` ADD COLUMN `confirmationKey` VARCHAR(191) NULL,
+ALTER TABLE `SalesOrder` ADD COLUMN `confirmationKey` VARCHAR(191) NULL,
     ADD COLUMN `confirmedAt` DATETIME(3) NULL,
     ADD COLUMN `confirmedById` INTEGER NULL,
     ADD COLUMN `createdById` INTEGER NULL,
@@ -34,7 +34,7 @@ ALTER TABLE `salesorder` ADD COLUMN `confirmationKey` VARCHAR(191) NULL,
     ADD COLUMN `updatedAt` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3);
 
 -- AlterTable
-ALTER TABLE `salesorderitem` ADD COLUMN `productNameSnapshot` VARCHAR(191) NULL,
+ALTER TABLE `SalesOrderItem` ADD COLUMN `productNameSnapshot` VARCHAR(191) NULL,
     ADD COLUMN `skuSnapshot` VARCHAR(191) NULL;
 
 -- CreateIndex

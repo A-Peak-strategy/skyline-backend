@@ -1,5 +1,5 @@
 -- AlterTable
-ALTER TABLE `goodsreceipt` ADD COLUMN `createdAt` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+ALTER TABLE `GoodsReceipt` ADD COLUMN `createdAt` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
     ADD COLUMN `deliveryNoteReference` VARCHAR(191) NULL,
     ADD COLUMN `idempotencyKey` VARCHAR(191) NULL,
     ADD COLUMN `notes` TEXT NULL,
@@ -10,7 +10,7 @@ ALTER TABLE `goodsreceipt` ADD COLUMN `createdAt` DATETIME(3) NOT NULL DEFAULT C
     ADD COLUMN `warehouseId` INTEGER NULL;
 
 -- AlterTable
-ALTER TABLE `purchaseorder` ADD COLUMN `confirmedAt` DATETIME(3) NULL,
+ALTER TABLE `PurchaseOrder` ADD COLUMN `confirmedAt` DATETIME(3) NULL,
     ADD COLUMN `confirmedById` INTEGER NULL,
     ADD COLUMN `createdById` INTEGER NULL,
     ADD COLUMN `currency` VARCHAR(3) NOT NULL DEFAULT 'LKR',
@@ -23,12 +23,12 @@ ALTER TABLE `purchaseorder` ADD COLUMN `confirmedAt` DATETIME(3) NULL,
     ADD COLUMN `warehouseId` INTEGER NULL;
 
 -- AlterTable
-ALTER TABLE `purchaseorderitem` ADD COLUMN `productNameSnapshot` VARCHAR(191) NULL,
+ALTER TABLE `PurchaseOrderItem` ADD COLUMN `productNameSnapshot` VARCHAR(191) NULL,
     ADD COLUMN `receivedQuantity` INTEGER NOT NULL DEFAULT 0,
     ADD COLUMN `skuSnapshot` VARCHAR(191) NULL;
 
 -- AlterTable
-ALTER TABLE `supplier` ADD COLUMN `address` VARCHAR(191) NULL,
+ALTER TABLE `Supplier` ADD COLUMN `address` VARCHAR(191) NULL,
     ADD COLUMN `alternatePhone` VARCHAR(191) NULL,
     ADD COLUMN `city` VARCHAR(191) NULL,
     ADD COLUMN `code` VARCHAR(191) NULL,
